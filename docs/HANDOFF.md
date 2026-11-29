@@ -1,17 +1,11 @@
 # HANDOFF - SHAPER 001
 
-_Actualitzat: 2026-07-02_
+_Actualitzat: 2026-11-29_
 
 ## Què ha canviat (última sessió)
 
-- L'usuari va demanar esborrar tota la secció 2D (graella files×columnes + pack dens
-  per-instància, construïda la sessió anterior). Eliminada completament:
-  `engine2d.js` i el seu test, el tab/panell "2D" a `index.html`, i tot el wiring/estat a
-  `main.js` (`state.grid2d`, `grid2dIntensity`/`Speed`/`SizeVariance`, `renderGrid2D`,
-  `wireGrid2D`, etc.). `state.mode` torna a estar sempre a `'3d'`.
-- `preset-state.js` net de qualsevol referència a `grid2d`.
-- Sincronitzat i pujat: `strk04/SHAPER-001` (`7c50865`) i `strk04/lab` (`723a002`).
-  `node --test tests/*.mjs` → 22 pass (Shaper) / 17 pass (mirall LAB).
+- PNG i descàrrega SVG integrats amb `export-image.js` de BIBLES. Presets
+  conserven Custom i els mm. Mirall LAB actualitzat preservant el seu wiring.
 
 ## Estat actual
 
@@ -25,7 +19,7 @@ _Actualitzat: 2026-07-02_
 ## Verificació
 
 ```bash
-node --test tests/*.mjs   # 22 pass (Shaper)
+node --test tests/*.test.mjs   # 26 pass (Shaper)
 ```
 
 ## Fitxers clau
@@ -35,6 +29,7 @@ node --test tests/*.mjs   # 22 pass (Shaper)
 
 ## Següent pas
 
-- Cap tasca pendent oberta explícitament per l'usuari en aquest moment.
+- El botó local A4 300 dpi dóna 2.480 × 3.508 px amb pHYs de 11.811 px/m.
+  Pendent comprovació del flux autenticat a LAB.
 - `engine.js`/`motion.js` conserven `applyMotionBehaviors`/`motionBehaviors` com a codi mort, previ
   al Director — netejar-ho és una tasca separada i opcional, no demanada encara.

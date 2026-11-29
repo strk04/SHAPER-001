@@ -1150,3 +1150,9 @@
 ## 2026-10-16 — Sync mp4-muxer amb la Biblia
 
 - `mp4-muxer.mjs` copiat del canonge (BIBLES/export-video): afegeix la taula `smpte432` (P3). Sense canvis de comportament per sRGB.
+
+## 2026-11-29 — Adopció del cànon PNG
+
+- Shaper i el mirall LAB fan servir el pla i la densitat de BIBLES. Custom
+  conserva la unitat i els mm quan toca. Botó A4 300 dpi provat amb descàrrega
+  real. Suite de Shaper 26/26.

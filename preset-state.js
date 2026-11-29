@@ -7,7 +7,7 @@ export const CREATIVE_PRESET_EXTRA_KEYS = Object.freeze([
   'guides', 'guideMeta', 'guideLayer',
   'backfaceMirror', 'surfaceText',
   'vNorm', 'wrapMode',
-  'canvasW', 'canvasH',
+  'canvasW', 'canvasH', 'customCanvasSize',
   'cameraEnabled',
   'opacityMode', 'blinkMode', 'blinkFade', 'sizeMode',
   'accentMode', 'accentMode2', 'accentMode3', 'accentMode4',

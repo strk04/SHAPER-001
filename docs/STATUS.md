@@ -52,6 +52,11 @@ behavior des d'enlloc); no s'ha tocat perquè és previ al Director i fora d'aba
 `engine.js` llegeix ara `params.morphClock` (en lloc del `directorTime` eliminat) per a `clockMs`
 (blink determinista durant l'export) i per a `motionTime` — mateix comportament, font diferent.
 
+## Export PNG i SVG
+
+- Cànon BIBLES integrat a Shaper i al mirall LAB. PNG per DPI amb pHYs i
+  Custom en cm preservat als presets. A4 300 dpi verificat al navegador local.
+
 ## Export MP4
 
 - Ja no hi ha export offline frame-exact (`encodeDirectorFrames`/`resolveOfflineAnimationState`

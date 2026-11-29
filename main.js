@@ -3,6 +3,7 @@ import { buildSVG, buildScene, drawScene, DEFAULT_CUSTOM_OUTLINE } from './engin
 import { store as _ghStore } from './presets-github.js';
 import { createPresetPanel } from './preset-panel.js';
 import { captureCreativePreset } from './preset-state.js';
+import { createExportCanvas, dpiExportPlan, downloadPngAtDpi, downloadSvg, pngBlobFromCanvas } from './export-image.js';
 
 // Slider definitions: key -> { label, default }
 const SLIDERS = {
@@ -326,7 +327,7 @@ function resizeCanvas() {
   displayCanvas.height = Math.max(1, Math.round(displayH * displayDpr));
 }
 
-function applyCanvasSize(width, height) {
+function applyCanvasSize(width, height, custom = null) {
   const w = Math.round(Number(width));
   const h = Math.round(Number(height));
   const status = $('formatStatus');
@@ -336,6 +337,7 @@ function applyCanvasSize(width, height) {
   }
   state.canvasW = w;
   state.canvasH = h;
+  state.customCanvasSize = custom;
   if (status) status.textContent = 'Canvas ' + w + ' × ' + h + ' px';
   const renderInfo = $('renderInfo');
   if (renderInfo) renderInfo.textContent = 'Canvas ' + w + ' × ' + h;
@@ -698,6 +700,8 @@ function bindNavigation() {
 }
 
 // --- Controls wiring ---
+let syncFormatControls;
+
 function wireFormatControls() {
   const formatSelect = $('format-select');
   const customRow = $('custom-size-row');
@@ -712,8 +716,9 @@ function wireFormatControls() {
   const syncCustomInputsFromState = () => {
     if (customUnit.value === 'cm') {
       const ppc = Number(dpiSelect.value) / 2.54;
-      widthInput.value = (state.canvasW / ppc).toFixed(2);
-      heightInput.value = (state.canvasH / ppc).toFixed(2);
+      const physical = state.customCanvasSize?.unit === 'cm' ? state.customCanvasSize : null;
+      widthInput.value = physical ? physical.widthMm / 10 : (state.canvasW / ppc).toFixed(2);
+      heightInput.value = physical ? physical.heightMm / 10 : (state.canvasH / ppc).toFixed(2);
       widthInput.step = '0.1';
       heightInput.step = '0.1';
     } else {
@@ -736,7 +741,7 @@ function wireFormatControls() {
   formatSelect.addEventListener('change', (e) => {
     if (e.target.value === 'custom') {
       customRow.hidden = false;
-      syncCustomInputsFromState();
+      syncFormatControls(true);
       return;
     }
     customRow.hidden = true;
@@ -745,10 +750,6 @@ function wireFormatControls() {
   });
 
   customUnit.addEventListener('change', updateUnitLabels);
-  dpiSelect.addEventListener('change', () => {
-    if (customUnit.value === 'cm') syncCustomInputsFromState();
-  });
-
   $('apply-custom-size').addEventListener('click', () => {
     const isCm = customUnit.value === 'cm';
     const dpi = Number(dpiSelect.value);
@@ -757,15 +758,21 @@ function wireFormatControls() {
     const rawH = Number.parseFloat(heightInput.value);
     const w = isCm ? Math.round(rawW * ppc) : Math.round(rawW);
     const h = isCm ? Math.round(rawH * ppc) : Math.round(rawH);
-    if (applyCanvasSize(w, h)) {
-      const value = `${w}x${h}`;
-      const exists = [...formatSelect.options].some((option) => option.value === value);
-      formatSelect.value = exists ? value : 'custom';
-      customRow.hidden = exists;
-    }
+    const custom = isCm ? { unit: 'cm', widthMm: rawW * 10, heightMm: rawH * 10, dpi } : { unit: 'px' };
+    applyCanvasSize(w, h, custom);
   });
 
-  updateUnitLabels();
+  syncFormatControls = (editingCustom = false) => {
+    const custom = state.customCanvasSize;
+    const builtIn = `${state.canvasW}x${state.canvasH}`;
+    const isBuiltIn = !custom && [...formatSelect.options].some(option => option.value === builtIn);
+    formatSelect.value = isBuiltIn && !editingCustom ? builtIn : 'custom';
+    customRow.hidden = formatSelect.value !== 'custom';
+    customUnit.value = custom?.unit === 'cm' ? 'cm' : 'px';
+    if (custom?.unit === 'cm') dpiSelect.value = custom.dpi;
+    updateUnitLabels();
+  };
+  syncFormatControls();
 }
 
 function wireControls() {
@@ -1058,35 +1065,31 @@ function saveSVG() {
   const width = Math.max(1, Math.round(state.canvasW));
   const height = Math.max(1, Math.round(state.canvasH));
   const svg = buildSVG(state, width, height);
-  const blob = new Blob([svg], { type: 'image/svg+xml' });
-  const url = URL.createObjectURL(blob);
-  const a = Object.assign(document.createElement('a'), { href: url, download: `shaper-${state.seed}.svg` });
-  document.body.append(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadSvg(svg, `shaper-${state.seed}.svg`);
   setExportStatus('SVG exportat.');
 }
 
-function savePNG(dpi) {
-  const scale = dpi / 72;
-  const w = Math.round(state.canvasW * scale);
-  const h = Math.round(state.canvasH * scale);
-  const oc = document.createElement('canvas');
-  oc.width = w; oc.height = h;
-  const octx = oc.getContext('2d');
-  const scene = buildScene(state, w, h);
-  drawScene(octx, scene, w, h, 1);
+let pngExporting = false;
+async function savePNG(dpi) {
+  if (pngExporting) return;
+  const custom = state.customCanvasSize;
+  const plan = dpiExportPlan({
+    svgWidth: state.canvasW, svgHeight: state.canvasH, dpi, baseName: `shaper-${state.seed}`,
+    widthMm: custom?.unit === 'px' ? 0 : custom?.widthMm,
+    heightMm: custom?.heightMm,
+  });
+  pngExporting = true;
   setExportStatus('Exportant PNG…');
-  oc.toBlob((blob) => {
-    if (!blob) { setExportStatus('Error PNG.'); return; }
-    const url = URL.createObjectURL(blob);
-    const a = Object.assign(document.createElement('a'), {
-      href: url,
-      download: `shaper-${dpi}dpi-${state.seed}.png`,
-    });
-    document.body.append(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setExportStatus('PNG exportat.');
-  }, 'image/png');
+  try {
+    const { canvas, ctx } = createExportCanvas(plan.w, plan.h);
+    drawScene(ctx, buildScene(state, plan.w, plan.h), plan.w, plan.h, 1);
+    await downloadPngAtDpi(await pngBlobFromCanvas(canvas), plan);
+    setExportStatus(plan.message);
+  } catch {
+    setExportStatus('Error PNG.');
+  } finally {
+    pngExporting = false;
+  }
 }
 
 // --- Video recording (WebCodecs → MP4) ---
@@ -1266,7 +1269,16 @@ function applyPreset(p) {
   if (p.surfaceText     != null) { state.surfaceText      = p.surfaceText;     $('surfaceText').checked     = p.surfaceText; }
   if (p.vNorm           != null) { state.vNorm           = p.vNorm; }
   if (p.wrapMode        != null) { state.wrapMode         = p.wrapMode;        $('wrapMode').value          = p.wrapMode; updateEditorVisibility(); }
-  if (p.canvasW && p.canvasH) applyCanvasSize(p.canvasW, p.canvasH);
+  if (p.canvasW && p.canvasH) {
+    const saved = p.customCanvasSize;
+    let custom = null;
+    if (saved?.unit === 'px') custom = { unit: 'px' };
+    if (saved?.unit === 'cm' && [72, 150, 300].includes(saved.dpi)
+        && [saved.widthMm, saved.heightMm].every(value => Number.isFinite(value) && value > 0)) {
+      custom = { unit: 'cm', widthMm: saved.widthMm, heightMm: saved.heightMm, dpi: saved.dpi };
+    }
+    if (applyCanvasSize(p.canvasW, p.canvasH, custom)) syncFormatControls();
+  }
   if (p.blinkFade != null) {
     state.blinkFade = typeof p.blinkFade === 'number' ? p.blinkFade : (p.blinkFade ? 1 : 0);
     syncSliderUI('blinkFade');

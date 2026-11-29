@@ -27,19 +27,29 @@ export async function pngBlobFromCanvas(canvas) {
   return blob;
 }
 
-// Formats de paper canònics (Biblia formats): mida lògica → amplada en mm.
+// Formats de paper canònics (Biblia formats): mida lògica → [amplada, alçada] en mm.
 // Un PNG d'aquests formats es calcula per mida física: A4 a 300 dpi = 2480 × 3508.
-export const PAPER_WIDTH_MM = { "1485x2100": 210, "2100x1485": 297, "2100x2970": 297, "2970x2100": 420 };
+// Les dues mides: amb només l'amplada, l'A4 apaïsat sortia 3508 × 2481 (la mida
+// lògica 2100 × 1485 no té la proporció ISO exacta). Auditoria 2026-11-29.
+export const PAPER_MM = { "1485x2100": [210, 297], "2100x1485": [297, 210], "2100x2970": [297, 420], "2970x2100": [420, 297] };
 
 // Calcula la mida real i el nom de fitxer per a un export PNG a DPI donat,
 // amb el clamp de memòria aplicat. Pura (sense DOM) perquè es pugui testejar
 // amb node:assert directe — la resta d'aquest fitxer necessita un navegador.
-// Escala: amb mida física (widthMm, o un format de PAPER_WIDTH_MM) els píxels
+// Escala: amb mida física (widthMm, o un format de PAPER_MM) els píxels
 // surten dels mm; sense, 1 px lògic = 1/72 de polzada (formats de pantalla).
 // MAX 8000px per costat: és un límit de memòria, no una DPI garantida. Quan
 // el clamp actua, el nom de fitxer i el missatge diuen la mida i el dpi reals.
 export function dpiExportPlan({ svgWidth, svgHeight, dpi, baseName, max = 8000, widthMm, heightMm }) {
-  const mm = widthMm ?? PAPER_WIDTH_MM[`${svgWidth}x${svgHeight}`];
+  // Un Custom sense validar (0, buit, NaN) donava «1 × 417 px» o Infinity al nom.
+  if (![svgWidth, svgHeight, dpi].every((v) => Number.isFinite(v) && v > 0)) {
+    throw new Error(`Invalid export size: ${svgWidth} × ${svgHeight} px at ${dpi} dpi.`);
+  }
+  // El paper canònic només s'infereix si no s'ha passat widthMm (0 = píxels explícits).
+  const paper = widthMm == null ? PAPER_MM[`${svgWidth}x${svgHeight}`] : undefined;
+  const mm = widthMm ?? paper?.[0];
+  // heightMm: null = sense alçada física (upscalePlan: el bitmap manté la seva proporció).
+  if (heightMm === undefined) heightMm = paper?.[1];
   const pxPerDpi = mm ? mm / 25.4 / svgWidth : 1 / 72;
   const scale = mm ? (dpi * mm) / 25.4 / svgWidth : dpi / 72; // sense passar per pxPerDpi: 1350 × 150/72 ha de donar 2812,5 → 2813
   const rawW = svgWidth * scale;
@@ -56,7 +66,7 @@ export function dpiExportPlan({ svgWidth, svgHeight, dpi, baseName, max = 8000, 
   const effectiveDpi = Number((dpi * clamp).toFixed(1));
   const dpiTag = `${Math.round(effectiveDpi)}dpi`;
   const filename = `${baseName}-${capped ? `${dpiTag}-${w}x${h}` : dpiTag}-${Date.now()}.png`;
-  const mmLabel = widthMm == null && heightMm == null ? Math.round : fmt;
+  const mmLabel = paper || (widthMm == null && heightMm == null) ? Math.round : fmt;
   const physical = mm ? `, ${mmLabel(mm)} × ${mmLabel(heightMm ?? mm * svgHeight / svgWidth)} mm` : "";
   const message = `PNG exported at ${w} × ${h} px (${effectiveDpi} dpi effective${physical}).`
     + (capped ? ` Requested ${dpi} dpi capped at ${max}px.` : "");
@@ -69,7 +79,8 @@ export function dpiExportPlan({ svgWidth, svgHeight, dpi, baseName, max = 8000, 
 // dpi del fitxer és el real (300 → 288 en pantalla). Si el pla queda per sota
 // de la mida del bitmap (A4 a 72 dpi), es redueix amb suavitzat.
 export function upscalePlan({ width, height, dpi, baseName, max = 8000, widthMm }) {
-  const options = { svgWidth: width, svgHeight: height, dpi, baseName, max, widthMm };
+  // heightMm: null — l'alçada del paper (A3 = 420 mm) trencaria el factor enter: 2970 ×2 sortia 5939.
+  const options = { svgWidth: width, svgHeight: height, dpi, baseName, max, widthMm, heightMm: null };
   const first = dpiExportPlan(options);
   const target = dpi * first.pxPerDpi;
   const fit = Math.floor(max / Math.max(width, height));
@@ -227,14 +238,22 @@ export function withRootSize(svgCode, w, h, viewW, viewH) {
 // pàgina, <image> amb http: o blob:. Cal incrustar-ho (data URI).
 export async function svgToPng({ svgCode, svgWidth, svgHeight, dpi = 72, baseName, widthMm, heightMm, onSuccess, onError }) {
   if (exporting) { onError?.(new Error("A PNG export is already running.")); return; }
-  const plan = dpiExportPlan({ svgWidth, svgHeight, dpi, baseName, widthMm, heightMm });
   exporting = true;
+  let plan;
+  let canvas;
   let url;
   let failure;
   try {
-    const { canvas, ctx } = createExportCanvas(plan.w, plan.h);
-    if (/\s(?:xlink:)?href\s*=\s*["'](?!data:|#)/.test(svgCode)) {
+    plan = dpiExportPlan({ svgWidth, svgHeight, dpi, baseName, widthMm, heightMm });
+    let ctx;
+    ({ canvas, ctx } = createExportCanvas(plan.w, plan.h));
+    // Avisos, no errors: href/url()/@import de fora no es carreguen, i un <text>
+    // sense @font-face incrustat surt amb una lletra de substitució.
+    if (/\s(?:xlink:)?href\s*=\s*["'](?!data:|#)|url\((?!\s*["']?(?:data:|#))|@import/.test(svgCode)) {
       console.warn("svgToPng: the SVG links to external files; they will be missing from the PNG.");
+    }
+    if (/<text[\s>]/.test(svgCode) && !/@font-face/.test(svgCode)) {
+      console.warn("svgToPng: <text> without an embedded @font-face; the PNG may use a fallback font.");
     }
     url = URL.createObjectURL(new Blob([withRootSize(svgCode, plan.w, plan.h, svgWidth, svgHeight)], { type: "image/svg+xml" }));
     const img = await new Promise((resolve, reject) => {
@@ -243,6 +262,9 @@ export async function svgToPng({ svgCode, svgWidth, svgHeight, dpi = 72, baseNam
       image.onerror = () => reject(new Error("SVG rasterization failed"));
       image.src = url;
     });
+    // WebKit pot disparar onload abans de descodificar els <image> data: de dins
+    // l'SVG. decode() ho espera; si el navegador el refusa per a SVG, onload ja val.
+    await img.decode?.().catch(() => {});
     ctx.drawImage(img, 0, 0, plan.w, plan.h);
     await downloadPngAtDpi(await pngBlobFromCanvas(canvas), plan);
   } catch (error) {
@@ -250,6 +272,8 @@ export async function svgToPng({ svgCode, svgWidth, svgHeight, dpi = 72, baseNam
   } finally {
     exporting = false;
     if (url) URL.revokeObjectURL(url);
+    // Safari reté la memòria del canvas fins al GC; a l'iPad, el segon export fallava.
+    if (canvas) canvas.width = canvas.height = 0;
   }
   if (failure) onError?.(failure.error);
   else onSuccess?.(plan);
@@ -263,11 +287,14 @@ export async function svgToPng({ svgCode, svgWidth, svgHeight, dpi = 72, baseNam
 // ×devicePixelRatio, passa-hi un canvas a mida lògica.
 export async function canvasToPngAtDpi({ canvas, dpi = 72, baseName, widthMm, onSuccess, onError }) {
   if (exporting) { onError?.(new Error("A PNG export is already running.")); return; }
-  const plan = upscalePlan({ width: canvas.width, height: canvas.height, dpi, baseName, widthMm });
   exporting = true;
+  let plan;
+  let off;
   let failure;
   try {
-    const { canvas: off, ctx } = createExportCanvas(plan.w, plan.h);
+    plan = upscalePlan({ width: canvas.width, height: canvas.height, dpi, baseName, widthMm });
+    let ctx;
+    ({ canvas: off, ctx } = createExportCanvas(plan.w, plan.h));
     ctx.imageSmoothingEnabled = plan.smooth;
     ctx.drawImage(canvas, 0, 0, plan.w, plan.h);
     await downloadPngAtDpi(await pngBlobFromCanvas(off), plan);
@@ -275,6 +302,7 @@ export async function canvasToPngAtDpi({ canvas, dpi = 72, baseName, widthMm, on
     failure = { error };
   } finally {
     exporting = false;
+    if (off) off.width = off.height = 0; // vegeu svgToPng: memòria a Safari
   }
   if (failure) onError?.(failure.error);
   else onSuccess?.(plan);
